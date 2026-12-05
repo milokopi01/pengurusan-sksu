@@ -2,7 +2,7 @@
 <html lang="ms">
 <head>
   <meta charset="UTF-8">
-  <script>const SHEET_WEB_APP_URL_DEFAULT = "https://script.google.com/macros/s/AKfycbxkE5mSPgDyDIH3KGVQg5v9q_bLsa4doMWjR7xkYv69iEuBUFhJ1woZrCQJ5LWK5bscBA/exec";</script>
+  <script>const SHEET_WEB_APP_URL_DEFAULT = "";</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Buku Pengurusan Digital SK Sungai Ular 2027</title>
   <link rel="preconnect" href="https://gemini-static.likeky.com/gemini/fonts-googleapis">
@@ -11,7 +11,6 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/docx@9/build/index.umd.js"></script>
   
   
   <style>
@@ -1020,11 +1019,8 @@
             <i data-lucide="redo-2" class="w-4 h-4"></i><span class="hidden sm:inline">Redo</span>
           </button>
         </div>
-        <button id="printPdfBtn" title="Simpan keseluruhan buku sebagai PDF melalui dialog cetakan (A4 Menegak, teks boleh diedit)" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 shadow">
+        <button id="printPdfBtn" title="Simpan keseluruhan buku sebagai PDF melalui dialog cetakan (A4 Menegak, setiap helaian muat satu muka, teks boleh diedit)" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 shadow">
           <i data-lucide="file-down" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Simpan PDF</span>
-        </button>
-        <button id="docxBtn" title="Simpan keseluruhan buku sebagai fail DOCX (format Word sebenar) untuk diedit dalam Microsoft Word" class="px-3 py-1.5 rounded-lg bg-[#2b579a] hover:bg-[#1f4e79] text-white text-xs font-bold flex items-center gap-1.5 shadow">
-          <i data-lucide="file-text" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Simpan DOCX</span>
         </button>
         <button id="shareBtn" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1">
           <i data-lucide="share-2" class="w-3.5 h-3.5"></i><span class="hidden md:inline">Kongsi</span>
@@ -4193,16 +4189,118 @@ function doPost(e) {
       saveSession();
     });
 
+    // ===== Muat A4 — setiap helaian disesuaikan muat satu muka A4 =====
+    // Masalah lama: 9 helaian (p29, p39, p60, p69, p70, p107, p109, p111,
+    // p114) melebihi had cetakan lalu terbelah ke muka kedua (PDF 134 muka
+    // dari 125 halaman). Potong di tengah kad/jadual itu hodoh — jadi
+    // helaian yang terlebih DIKECILKAN sedikit (zoom) supaya muat sehelai,
+    // bukan dipotong. Aliran:
+    //   1. Peraturan @media print disalin (CSSOM) ke <style> baharu di bawah
+    //      kelas body.mod-cetak, supaya susun atur cetakan boleh diukur pada
+    //      skrin (getBoundingClientRect) sebelum dialog dibuka.
+    //   2. Setiap .a4-sheet diukur; had 1040px (277mm @ 96dpi, tolak ruang
+    //      selamat 7px). Jika lebih, zoom helaian dikecilkan dan helaian
+    //      ditengahkan dengan margin kiri. Ukur diulang sehingga 3 laluan —
+    //      ukuran pertama boleh tersasar beberapa px (p70: 1173px diukur,
+    //      selepas zoom "betul" masih 1050px), jadi laluan susulan betulkan
+    //      baki lebihan sehingga benar-benar di bawah had.
+    //   3. Jika ukuran gagal (cth jsdom tiada susun atur), guna jadual
+    //      sandaran CETAK_ZOOM_SANDARAN — nilai diukur Chromium sebenar.
+    //   4. Selepas cetak (afterprint), semua gaya sementara dibuang.
+    const CETAK_HAD = 1040; // px tercetak (A4 menegak, margin 10mm; had keras 1047px)
+    const CETAK_ZOOM_ASAL = 0.875;
+    const CETAK_LEBAR_CETAK = 718; // px boleh cetak (190mm)
+    const CETAK_ZOOM_SANDARAN = { p29: 0.795, p39: 0.816, p60: 0.859, p69: 0.831, p70: 0.776, p107: 0.841, p109: 0.836, p111: 0.820, p114: 0.815 };
+    let __cetakGaya = null;
+    let __cetakDiubah = [];
+    function cetakBinaGaya() {
+      if (__cetakGaya) return __cetakGaya;
+      const el = document.createElement("style");
+      el.id = "cetakMuatStyle";
+      const peraturan = [];
+      for (const lembar of document.styleSheets) {
+        let peraturanLembar;
+        try { peraturanLembar = lembar.cssRules; } catch (_) { continue; }
+        if (!peraturanLembar) continue;
+        for (const r of peraturanLembar) {
+          if (r.type === 4 && r.media && r.media.mediaText && r.media.mediaText.indexOf("print") !== -1) {
+            for (const dalam of r.cssRules) {
+              if (dalam.type !== 1) continue; // hanya peraturan gaya, bukan @page
+              const pemilih = dalam.selectorText.split(",").map((s) => "body.mod-cetak " + s.trim()).join(", ");
+              peraturan.push(pemilih + " { " + dalam.style.cssText + " }");
+            }
+          }
+        }
+      }
+      el.textContent = peraturan.join("\n");
+      document.head.appendChild(el);
+      __cetakGaya = el;
+      return el;
+    }
+    function cetakKecilkan(helaianEl, zum) {
+      // PENTING: guna setProperty(..., "important") — peraturan cetakan
+      // .a4-sheet { zoom: 0.875!important } akan kalahkan gaya sebaris biasa.
+      helaianEl.style.setProperty("zoom", zum.toFixed(4), "important");
+      helaianEl.style.setProperty("margin-left", Math.max(0, (CETAK_LEBAR_CETAK - 820 * zum) / 2).toFixed(1) + "px", "important");
+      __cetakDiubah.push(helaianEl);
+    }
+    function sesuaikanCetak() {
+      return new Promise((selesai) => {
+        try { cetakBinaGaya(); document.body.classList.add("mod-cetak"); } catch (_) {}
+        const tungguFrame = () => new Promise((r) => {
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(r);
+          else setTimeout(r, 16);
+        });
+        const jalan = async () => {
+          let ukurOk = false;
+          try {
+            const helaian = Array.from(document.querySelectorAll("#bookCanvas .a4-sheet"));
+            for (let laluan = 0; laluan < 3; laluan++) {
+              let perlu = false;
+              helaian.forEach((helaianEl) => {
+                let tinggi = 0;
+                try { tinggi = helaianEl.getBoundingClientRect().height; } catch (_) { tinggi = 0; }
+                if (tinggi > 0 && isFinite(tinggi)) ukurOk = true;
+                if (tinggi > CETAK_HAD) {
+                  const zumSemasa = parseFloat(helaianEl.style.zoom) || CETAK_ZOOM_ASAL;
+                  cetakKecilkan(helaianEl, zumSemasa * (CETAK_HAD / tinggi));
+                  perlu = true;
+                }
+              });
+              if (!perlu) break;
+              await tungguFrame();
+            }
+            if (!ukurOk) {
+              helaian.forEach((helaianEl, idx) => {
+                const id = "p" + String(idx + 1).padStart(2, "0");
+                const zum = CETAK_ZOOM_SANDARAN[id];
+                if (zum && zum < CETAK_ZOOM_ASAL) cetakKecilkan(helaianEl, zum);
+              });
+            }
+          } catch (_) {}
+          selesai();
+        };
+        jalan();
+      });
+    }
+    function pulihCetak() {
+      try {
+        document.body.classList.remove("mod-cetak");
+        __cetakDiubah.forEach((el) => { el.style.removeProperty("zoom"); el.style.removeProperty("margin-left"); });
+        __cetakDiubah = [];
+      } catch (_) {}
+    }
+
     // Simpan PDF — cetak melalui dialog cetakan pelayar (PDF teks sebenar).
     // Menggantikan eksport html2canvas + jsPDF lama: rakaman JPEG tidak boleh
     // diedit dalam PDF editor, halaman panjang terbelah di tengah kad/jadual
     // (172 muka dari 125 halaman buku), dan kulit hadapan tidak masuk.
-    // Aliran baharu: klik Simpan PDF → dialog cetakan dibuka → pilih
-    // "Save as PDF" (atau "Microsoft Print to PDF") → Save. Teks kekal
-    // sebagai teks sebenar (boleh dipilih dan diedit dalam PDF editor),
-    // setiap halaman buku bermula pada muka A4 baharu, dan elemen tidak
-    // dibelah di tengah (peraturan break-inside dalam CSS cetakan).
-    document.getElementById("printPdfBtn").addEventListener("click", () => {
+    // Aliran baharu: klik Simpan PDF → setiap helaian disesuaikan muat satu
+    // muka A4 (sesuaikanCetak) → dialog cetakan dibuka → pilih "Save as PDF"
+    // (atau "Microsoft Print to PDF") → Save. Teks kekal sebagai teks sebenar
+    // (boleh dipilih dan diedit dalam PDF editor), setiap halaman buku bermula
+    // pada muka A4 baharu dan muat sehelai.
+    document.getElementById("printPdfBtn").addEventListener("click", async () => {
       try {
         switchTab("book");
         const wasSingle = singlePageMode;
@@ -4212,9 +4310,11 @@ function doPost(e) {
         }
         deselectImage();
         if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-        showToast("Dialog cetakan dibuka — pilih 'Save as PDF', kemudian Save. PDF yang terhasil mengandungi teks sebenar yang boleh diedit.");
+        await sesuaikanCetak();
+        showToast("Dialog cetakan dibuka — pilih 'Save as PDF', kemudian Save. Setiap helaian disesuaikan muat satu muka A4.");
         const pulihPaparan = () => {
           window.removeEventListener("afterprint", pulihPaparan);
+          pulihCetak();
           if (wasSingle) {
             singlePageMode = true;
             renderBook();
@@ -4223,428 +4323,11 @@ function doPost(e) {
         window.addEventListener("afterprint", pulihPaparan);
         window.print();
       } catch (_) {
+        pulihCetak();
         showToast("Maaf, dialog cetakan tidak dapat dibuka. Cuba lagi sebentar kemudian.");
       }
     });
 
-
-      // ===== Simpan DOCX — format Word sebenar (WordML natif) =====
-      // Bina dokumen Word tulen dengan pustaka "docx": perenggan, tajuk,
-      // jadual (lebar nyata, colspan/rowspan, kepala berulang), senarai,
-      // gambar dan belah muka Word. Setiap helaian buku bermula pada muka
-      // Word baharu. Rupa design app (warna navy, kad 3D, susun flex) TIDAK
-      // dibawa masuk — Word terima teks, tajuk, jadual, senarai dan gambar
-      // sahaja. Gaya muat-telefon (transform: scale) dan semua gaya inline
-      // dibuang semasa penukaran — ia tiada tempat dalam Word.
-      function docxBersihTeks(s) {
-        return (s || "").replace(/[\uE000-\uF8FF]/g, "").replace(/\s+/g, " ");
-      }
-      async function docxSaizImej(src) {
-        if (!window.__docxSaizImej) window.__docxSaizImej = {};
-        if (window.__docxSaizImej[src]) return window.__docxSaizImej[src];
-        const saiz = await new Promise((res) => {
-          const im = new Image();
-          im.onload = () => res({ w: im.naturalWidth || 100, h: im.naturalHeight || 100 });
-          im.onerror = () => res({ w: 100, h: 100 });
-          im.src = src;
-        });
-        window.__docxSaizImej[src] = saiz;
-        return saiz;
-      }
-      function docxJenisImej(src) {
-        const m = /^data:image\/(png|jpe?g|gif|bmp|svg)/i.exec(src || "");
-        if (!m) return "jpg";
-        const j = m[1].toLowerCase();
-        return j === "jpeg" ? "jpg" : j;
-      }
-      function docxRunsDariInline(node, fmt) {
-        const runs = [];
-        const jalan = (n, f) => {
-          if (n.nodeType === 3) {
-            const teks = docxBersihTeks(n.textContent);
-            if (teks.trim()) runs.push(new docx.TextRun(Object.assign({ text: teks }, f)));
-          } else if (n.nodeType === 1) {
-            const tag = n.tagName;
-            if (tag === "BR") { runs.push(new docx.TextRun({ text: "", break: 1 })); return; }
-            if (tag === "IMG") return;
-            const f2 = Object.assign({}, f);
-            if (tag === "STRONG" || tag === "B") f2.bold = true;
-            if (tag === "EM" || tag === "I") f2.italics = true;
-            if (tag === "U") f2.underline = {};
-            Array.from(n.childNodes).forEach((c) => jalan(c, f2));
-          }
-        };
-        jalan(node, fmt || {});
-        return runs;
-      }
-      function docxPerenggan(runs, opt, ctx) {
-        const o = opt || {};
-        const p = { children: runs && runs.length ? runs : [new docx.TextRun({ text: "" })], spacing: { after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } };
-        if (o.heading) p.heading = o.heading;
-        if (o.alignment) p.alignment = o.alignment;
-        if (o.bullet !== undefined && o.bullet !== null) p.bullet = { level: o.bullet };
-        if (o.shading) p.shading = { type: docx.ShadingType.CLEAR, fill: o.shading };
-        if (ctx && ctx.belahMenunggu) { p.pageBreakBefore = true; ctx.belahMenunggu = false; }
-        return new docx.Paragraph(p);
-      }
-      function docxFmtTajuk(tag, el) {
-        if (el.classList && el.classList.contains("cover-title")) return { size: 52, bold: true, color: "0F2A5C" };
-        if (tag === "H1" && el.closest && el.closest(".pembahagi")) return { size: 48, bold: true, color: "FFFFFF" };
-        if (tag === "H1") return { size: 48, bold: true, color: "0F2A5C" };
-        if (tag === "H2") return { size: 28, bold: true, color: "0F2A5C" };
-        return { size: 23, bold: true, color: "0F2A5C" };
-      }
-      function docxOptTajuk(tag, el, ctx) {
-        const opt = {};
-        if (el.classList && el.classList.contains("cover-title")) opt.heading = docx.HeadingLevel.TITLE;
-        else if (tag === "H3") opt.heading = docx.HeadingLevel.HEADING_2;
-        else opt.heading = docx.HeadingLevel.HEADING_1;
-        if (ctx.tengahSemua || (el.classList && el.classList.contains("cover-title"))) opt.alignment = docx.AlignmentType.CENTER;
-        const pem = el.closest ? el.closest(".pembahagi") : null;
-        if (pem && tag === "H1") {
-          const tema = { "pembahagi-pentadbiran": "0F2A5C", "pembahagi-kurikulum": "1D4ED8", "pembahagi-hem": "0F766E", "pembahagi-kokurikulum": "7F1D1D" };
-          let warna = "0F2A5C";
-          Array.from(pem.classList).forEach((c) => { if (tema[c]) warna = tema[c]; });
-          opt.shading = warna;
-          opt.alignment = docx.AlignmentType.CENTER;
-        }
-        return opt;
-      }
-      async function docxBlokImej(el, ctx, keluar) {
-        const src = el.getAttribute("src") || "";
-        if (!src.startsWith("data:")) return;
-        const saiz = await docxSaizImej(src);
-        let w = saiz.w, h = saiz.h;
-        const skala = Math.min(1, 300 / w, 400 / h);
-        w = Math.max(1, Math.round(w * skala)); h = Math.max(1, Math.round(h * skala));
-        keluar.push(docxPerenggan(
-          [new docx.ImageRun({ data: src, type: docxJenisImej(src), transformation: { width: w, height: h } })],
-          { alignment: docx.AlignmentType.CENTER }, ctx));
-      }
-      function docxPerengganSel(sel, kepala) {
-        const out = [];
-        const bahagian = sel.innerHTML.split(/<br\s*\/?>/i);
-        bahagian.forEach((b) => {
-          const tmp = document.createElement("div"); tmp.innerHTML = b;
-          const runs = docxRunsDariInline(tmp, { size: 18, bold: kepala ? true : undefined, color: kepala ? "FFFFFF" : undefined });
-          out.push(new docx.Paragraph({ children: runs.length ? runs : [new docx.TextRun({ text: "" })], spacing: { after: 0, line: 240, lineRule: docx.LineRuleType.AT_LEAST } }));
-        });
-        return out.length ? out : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
-      }
-      function docxJadualDariElem(tbl, ctx) {
-        const barisEl = Array.from(tbl.querySelectorAll("tr"));
-        let lajur = 0;
-        const infoBaris = barisEl.map((tr) => {
-          const sels = Array.from(tr.children).filter((c) => c.tagName === "TH" || c.tagName === "TD");
-          const n = sels.reduce((a, c) => a + (parseInt(c.getAttribute("colspan") || "1", 10) || 1), 0);
-          lajur = Math.max(lajur, n);
-          return { tr: tr, sels: sels, kepala: !!tr.closest("thead") || (sels.length > 0 && sels.every((c) => c.tagName === "TH")) };
-        });
-        if (!lajur) return new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] });
-        const JUMLAH = 10772, lebarSel = Math.floor(JUMLAH / lajur);
-        const grid = {};
-        const rows = [];
-        infoBaris.forEach((info, ri) => {
-          const cells = [];
-          let ci = 0;
-          info.sels.forEach((sel) => {
-            while (grid[ri + "," + ci]) ci++;
-            const cs = parseInt(sel.getAttribute("colspan") || "1", 10) || 1;
-            const rs = parseInt(sel.getAttribute("rowspan") || "1", 10) || 1;
-            const opt = { children: docxPerengganSel(sel, info.kepala), width: { size: lebarSel * cs, type: docx.WidthType.DXA } };
-            if (info.kepala) opt.shading = { type: docx.ShadingType.CLEAR, fill: "0F2A5C" };
-            if (rs > 1) opt.verticalMerge = "restart";
-            cells.push(new docx.TableCell(opt));
-            grid[ri + "," + ci] = "asal";
-            for (let rr = 0; rr < rs; rr++) for (let cc = 0; cc < cs; cc++) {
-              if (rr === 0 && cc === 0) continue;
-              grid[(ri + rr) + "," + (ci + cc)] = "gabung";
-            }
-            ci += cs;
-          });
-          const teratur = [];
-          let j = 0;
-          for (let c = 0; c < lajur; c++) {
-            const g = grid[ri + "," + c];
-            if (g === "gabung") teratur.push(new docx.TableCell({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })], width: { size: lebarSel, type: docx.WidthType.DXA }, verticalMerge: "continue" }));
-            else if (g === "asal") teratur.push(cells[j++]);
-            else teratur.push(new docx.TableCell({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })], width: { size: lebarSel, type: docx.WidthType.DXA } }));
-          }
-          rows.push(new docx.TableRow({ tableHeader: info.kepala, children: teratur }));
-        });
-        const sempadan = { style: docx.BorderStyle.SINGLE, size: 4, color: "B0BEC5" };
-        return new docx.Table({
-          width: { size: 100, type: docx.WidthType.PERCENTAGE },
-          borders: { top: sempadan, left: sempadan, bottom: sempadan, right: sempadan, insideHorizontal: sempadan, insideVertical: sempadan },
-          rows: rows,
-        });
-      }
-      async function docxBlokSenarai(el, ctx, keluar) {
-        const bernombor = el.tagName === "OL";
-        const items = Array.from(el.children).filter((c) => c.tagName === "LI");
-        for (let i = 0; i < items.length; i++) {
-          const li = items[i];
-          const klon = li.cloneNode(true);
-          klon.querySelectorAll("ul, ol").forEach((s) => s.remove());
-          const runs = docxRunsDariInline(klon, { size: 20 });
-          if (bernombor) runs.unshift(new docx.TextRun({ text: (i + 1) + ".  ", size: 20, bold: true }));
-          keluar.push(docxPerenggan(runs, bernombor ? {} : { bullet: ctx.dalam || 0 }, ctx));
-          const bersarang = Array.from(li.children).filter((c) => c.tagName === "UL" || c.tagName === "OL");
-          for (const s of bersarang) await docxBlokSenarai(s, Object.assign({}, ctx, { dalam: (ctx.dalam || 0) + 1 }), keluar);
-        }
-      }
-      async function docxBlokDariElem(el, ctx, keluar) {
-        if (el.nodeType === 3) {
-          const teks = docxBersihTeks(el.textContent);
-          if (teks.trim()) keluar.push(docxPerenggan(
-            [new docx.TextRun({ text: teks, size: 20 })],
-            ctx.tengahSemua ? { alignment: docx.AlignmentType.CENTER } : {}, ctx));
-          return;
-        }
-        if (el.nodeType !== 1) return;
-        const tag = el.tagName;
-        if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") return;
-        if (el.classList && el.classList.contains("cover-rule")) return;
-        if (el.classList) {
-          if (el.classList.contains("ucapan-wrap")) { await docxJadualUcapan(el, ctx, keluar); return; }
-          if (el.classList.contains("profil-kpi")) { const tb = await docxJadualKad(el, 4, ctx, { latar: "EFF6FF" }); if (tb) keluar.push(tb); return; }
-          if (el.classList.contains("piagam-grid")) { const tb = await docxJadualKad(el, 2, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
-          if (el.classList.contains("etika-grid")) { const tb = await docxJadualKad(el, 3, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
-          if (el.classList.contains("matlamat-grid")) { const tb = await docxJadualKad(el, 2, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
-          if (el.classList.contains("falsafah-pilar")) { const tb = await docxJadualKad(el, 4, ctx, { latar: "FEF3C7" }); if (tb) keluar.push(tb); return; }
-          if (el.classList.contains("asas-dua")) { const tb = await docxJadualKad(el, 2, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
-          if (el.classList.contains("analisis-card")) { await docxJadualAnalisis(el, ctx, keluar); return; }
-          if (el.classList.contains("asas-bar") || el.classList.contains("analisis-track") || el.classList.contains("pembahagi-garis")) return;
-          if (el.classList.contains("asas-kepala")) {
-            const label = el.querySelector("span") ? docxBersihTeks(el.querySelector("span").textContent).trim() : "";
-            const nilai = el.querySelector("b") ? docxBersihTeks(el.querySelector("b").textContent).trim() : "";
-            keluar.push(docxPerenggan([new docx.TextRun({ text: label + (nilai ? "  " + nilai : ""), size: 20, bold: true, color: "0F2A5C" })], {}, ctx));
-            return;
-          }
-          if (el.classList.contains("profil-nama")) {
-            keluar.push(docxPerenggan([new docx.TextRun({ text: docxBersihTeks(el.textContent).trim(), size: 28, bold: true, color: "0F2A5C" })], { alignment: docx.AlignmentType.CENTER }, ctx));
-            return;
-          }
-          if (el.classList.contains("profil-sub") || el.classList.contains("profil-kaki")) {
-            keluar.push(docxPerenggan([new docx.TextRun({ text: docxBersihTeks(el.textContent).trim(), size: 18, color: "475569" })], { alignment: docx.AlignmentType.CENTER }, ctx));
-            return;
-          }
-          if (el.classList.contains("asas-baris") || el.classList.contains("analisis-baris")) {
-            const label = el.querySelector("span") ? docxBersihTeks(el.querySelector("span").textContent).trim() : "";
-            const nilai = el.querySelector("b") ? docxBersihTeks(el.querySelector("b").textContent).trim() : "";
-            keluar.push(docxPerenggan([new docx.TextRun({ text: label + ": " + nilai, size: 20 })], {}, ctx));
-            return;
-          }
-          if (el.classList.contains("asas-jumlah") || el.classList.contains("analisis-jumlah")) {
-            const label = el.querySelector("span") ? docxBersihTeks(el.querySelector("span").textContent).trim() : "";
-            const nilai = el.querySelector("b") ? docxBersihTeks(el.querySelector("b").textContent).trim() : "";
-            keluar.push(docxPerenggan([new docx.TextRun({ text: label + ": " + nilai, size: 20, bold: true })], {}, ctx));
-            return;
-          }
-        }
-        if (tag === "IMG") { await docxBlokImej(el, ctx, keluar); return; }
-        if (tag === "TABLE") { keluar.push(docxJadualDariElem(el, ctx)); return; }
-        if (tag === "UL" || tag === "OL") { await docxBlokSenarai(el, ctx, keluar); return; }
-        if (tag === "H1" || tag === "H2" || tag === "H3") {
-          keluar.push(docxPerenggan(docxRunsDariInline(el, docxFmtTajuk(tag, el)), docxOptTajuk(tag, el, ctx), ctx));
-          return;
-        }
-        if (tag === "P") {
-          keluar.push(docxPerenggan(docxRunsDariInline(el, { size: 20 }),
-            ctx.tengahSemua ? { alignment: docx.AlignmentType.CENTER } : {}, ctx));
-          return;
-        }
-        if (el.classList && el.classList.contains("pembahagi-kata")) {
-          const kata = Array.from(el.children).map((c) => docxBersihTeks(c.textContent).trim()).filter(Boolean).join("  •  ");
-          if (kata) keluar.push(docxPerenggan(
-            [new docx.TextRun({ text: kata, size: 20, bold: true })],
-            { alignment: docx.AlignmentType.CENTER }, ctx));
-          return;
-        }
-        if (el.classList && el.classList.contains("cover-fact")) {
-          const spanEl = el.querySelector("span");
-          const kuatEl = el.querySelector("strong");
-          const label = spanEl ? docxBersihTeks(spanEl.textContent).trim() : "";
-          const nilai = kuatEl ? docxBersihTeks(kuatEl.textContent).trim() : docxBersihTeks(el.textContent).trim();
-          const teks = label ? label + ": " + nilai : nilai;
-          if (teks) keluar.push(docxPerenggan(
-            [new docx.TextRun({ text: teks, size: 20 })],
-            { alignment: docx.AlignmentType.CENTER }, ctx));
-          return;
-        }
-        for (const anak of Array.from(el.childNodes)) await docxBlokDariElem(anak, ctx, keluar);
-      }
-      async function docxIsiKad(anak, ctx) {
-        if (anak.classList && anak.classList.contains("pk")) {
-          const nombor = anak.querySelector("b") ? docxBersihTeks(anak.querySelector("b").textContent).trim() : "";
-          const label = anak.querySelector("span") ? docxBersihTeks(anak.querySelector("span").textContent).trim() : "";
-          const keluar = [];
-          if (nombor) keluar.push(docxPerenggan([new docx.TextRun({ text: nombor, size: 32, bold: true, color: "0F2A5C" })], { alignment: docx.AlignmentType.CENTER }, ctx));
-          if (label) keluar.push(docxPerenggan([new docx.TextRun({ text: label, size: 20 })], { alignment: docx.AlignmentType.CENTER }, ctx));
-          return keluar.length ? keluar : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
-        }
-        if (anak.classList && (anak.classList.contains("piagam-item") || anak.classList.contains("etika-item") || anak.classList.contains("matlamat-item"))) {
-          const no = anak.querySelector(".no");
-          const teksNo = no ? docxBersihTeks(no.textContent).trim() : "";
-          const klon = anak.cloneNode(true);
-          const noKlon = klon.querySelector(".no");
-          if (noKlon) noKlon.remove();
-          const teks = docxBersihTeks(klon.textContent).trim();
-          const runs = [];
-          if (teksNo) runs.push(new docx.TextRun({ text: teksNo + "  ", size: 20, bold: true, color: "0F2A5C" }));
-          if (teks) runs.push(new docx.TextRun({ text: teks, size: 20 }));
-          return [docxPerenggan(runs, {}, ctx)];
-        }
-        if (anak.tagName === "SPAN") {
-          const teks = docxBersihTeks(anak.textContent).trim();
-          return [docxPerenggan([new docx.TextRun({ text: teks, size: 20, bold: true, color: "0F2A5C" })], { alignment: docx.AlignmentType.CENTER }, ctx)];
-        }
-        const keluar = [];
-        for (const c of Array.from(anak.childNodes)) await docxBlokDariElem(c, ctx, keluar);
-        return keluar.length ? keluar : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
-      }
-      async function docxJadualKad(bekas, kol, ctx, opt) {
-        const o = opt || {};
-        const anak = Array.from(bekas.children).filter((c) => c.nodeType === 1 && docxBersihTeks(c.textContent).trim());
-        if (!anak.length) return null;
-        const JUMLAH = 10772;
-        const rows = [];
-        for (let r = 0; r < anak.length; r += kol) {
-          const kumpulan = anak.slice(r, r + kol);
-          const cells = [];
-          for (let c = 0; c < kol; c++) {
-            const a = kumpulan[c];
-            const isi = a ? await docxIsiKad(a, ctx) : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
-            const optSel = { children: isi, width: { size: Math.floor(JUMLAH / kol), type: docx.WidthType.DXA } };
-            if (o.latar) optSel.shading = { type: docx.ShadingType.CLEAR, fill: o.latar };
-            cells.push(new docx.TableCell(optSel));
-          }
-          rows.push(new docx.TableRow({ children: cells }));
-        }
-        const sempadan = { style: docx.BorderStyle.SINGLE, size: 4, color: "B0BEC5" };
-        return new docx.Table({ width: { size: 100, type: docx.WidthType.PERCENTAGE }, borders: { top: sempadan, left: sempadan, bottom: sempadan, right: sempadan, insideHorizontal: sempadan, insideVertical: sempadan }, rows: rows });
-      }
-      async function docxJadualUcapan(el, ctx, keluar) {
-        const anak = Array.from(el.children).filter((c) => c.nodeType === 1);
-        if (anak.length < 2) { for (const a of anak) await docxBlokDariElem(a, ctx, keluar); return; }
-        const foto = [], teks = [];
-        for (const c of Array.from(anak[0].childNodes)) await docxBlokDariElem(c, ctx, foto);
-        for (let i = 1; i < anak.length; i++) for (const c of Array.from(anak[i].childNodes)) await docxBlokDariElem(c, ctx, teks);
-        const tiada = { style: docx.BorderStyle.NONE, size: 0, color: "FFFFFF" };
-        keluar.push(new docx.Table({ width: { size: 100, type: docx.WidthType.PERCENTAGE },
-          borders: { top: tiada, left: tiada, bottom: tiada, right: tiada, insideHorizontal: tiada, insideVertical: tiada },
-          rows: [new docx.TableRow({ children: [
-            new docx.TableCell({ width: { size: 3223, type: docx.WidthType.DXA }, children: foto.length ? foto : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
-            new docx.TableCell({ width: { size: 7549, type: docx.WidthType.DXA }, children: teks.length ? teks : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
-          ] })],
-        }));
-      }
-      async function docxJadualAnalisis(el, ctx, keluar) {
-        for (const c of Array.from(el.children)) {
-          if (c.nodeType === 1 && !c.classList.contains("analisis-baris") && !c.classList.contains("analisis-jumlah")) await docxBlokDariElem(c, ctx, keluar);
-        }
-        const sempadan = { style: docx.BorderStyle.SINGLE, size: 4, color: "B0BEC5" };
-        const selKepala = (teks) => new docx.TableCell({ shading: { type: docx.ShadingType.CLEAR, fill: "0F2A5C" }, children: [new docx.Paragraph({ children: [new docx.TextRun({ text: teks, size: 18, bold: true, color: "FFFFFF" })], spacing: { after: 0, line: 240, lineRule: docx.LineRuleType.AT_LEAST } })] });
-        const selIsi = (teks, tebal) => new docx.TableCell({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: teks, size: 18, bold: !!tebal })], spacing: { after: 0, line: 240, lineRule: docx.LineRuleType.AT_LEAST } })] });
-        const rows = [new docx.TableRow({ tableHeader: true, children: [selKepala("Perkara"), selKepala("Bilangan")] })];
-        Array.from(el.querySelectorAll(":scope > .analisis-baris")).forEach((b) => {
-          const label = b.querySelector("span") ? docxBersihTeks(b.querySelector("span").textContent).trim() : "";
-          const nilai = b.querySelector("b") ? docxBersihTeks(b.querySelector("b").textContent).trim() : "";
-          rows.push(new docx.TableRow({ children: [selIsi(label, false), selIsi(nilai, false)] }));
-        });
-        const jumlahEl = el.querySelector(":scope > .analisis-jumlah");
-        if (jumlahEl) {
-          const nilai = jumlahEl.querySelector("b") ? docxBersihTeks(jumlahEl.querySelector("b").textContent).trim() : "";
-          rows.push(new docx.TableRow({ children: [selIsi("Jumlah", true), selIsi(nilai, true)] }));
-        }
-        keluar.push(new docx.Table({ width: { size: 100, type: docx.WidthType.PERCENTAGE }, borders: { top: sempadan, left: sempadan, bottom: sempadan, right: sempadan, insideHorizontal: sempadan, insideVertical: sempadan }, columnWidths: [8056, 2716], rows: rows }));
-      }
-      async function exportToDocx() {
-        if (typeof docx === "undefined") {
-          showToast("Jana DOCX perlukan sambungan internet — pustaka penukar belum dimuat. Cuba lagi bila dalam talian.", "error");
-          return;
-        }
-        if (window.__docxBusy) return;
-        window.__docxBusy = true;
-        const btn = document.getElementById("docxBtn");
-        if (btn) btn.disabled = true;
-        showToast("Menjana fail DOCX (format Word sebenar) — teks, jadual dan gambar sedang disusun…");
-        let wasSingle = false;
-        try {
-          wasSingle = singlePageMode;
-          if (wasSingle) { singlePageMode = false; renderBook(); }
-          await new Promise((r) => setTimeout(r, 80));
-          const semuaBlok = [];
-          const helaian = Array.from(document.querySelectorAll("#bookCanvas .a4-sheet"));
-          for (let i = 0; i < helaian.length; i++) {
-            const klon = helaian[i].cloneNode(true);
-            klon.querySelectorAll(".page-meta-bar, .running-header, .running-footer, .pembahagi-latar, .banner-tag").forEach((el) => el.remove());
-            klon.querySelectorAll(".jk-header").forEach((el) => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
-            klon.querySelectorAll(".card-title").forEach((el) => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
-            klon.querySelectorAll("[contenteditable]").forEach((el) => el.removeAttribute("contenteditable"));
-            // Buang semua gaya inline (termasuk transform: scale muat-telefon) — tiada tempat dalam Word
-            klon.querySelectorAll("[style]").forEach((el) => el.removeAttribute("style"));
-            klon.removeAttribute("style");
-            const tengahSemua = klon.classList.contains("cover-sheet") || !!klon.querySelector(".pembahagi");
-            const ctx = { dalam: 0, tengahSemua: tengahSemua, belahMenunggu: i > 0 };
-            const blok = [];
-            for (const anak of Array.from(klon.childNodes)) await docxBlokDariElem(anak, ctx, blok);
-            if (ctx.belahMenunggu) blok.unshift(new docx.Paragraph({ children: [new docx.TextRun({ text: "" })], pageBreakBefore: true }));
-            semuaBlok.push.apply(semuaBlok, blok);
-          }
-          const doc = new docx.Document({
-            styles: {
-              default: {
-                document: { run: { font: "Calibri", size: 20 }, paragraph: { spacing: { after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
-                heading1: { run: { font: "Calibri", size: 28, bold: true, color: "0F2A5C" }, paragraph: { spacing: { before: 120, after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
-                heading2: { run: { font: "Calibri", size: 23, bold: true, color: "0F2A5C" }, paragraph: { spacing: { before: 100, after: 40, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
-                title: { run: { font: "Calibri", size: 52, bold: true, color: "0F2A5C" }, paragraph: { alignment: docx.AlignmentType.CENTER, spacing: { before: 120, after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
-              },
-            },
-            sections: [{
-              properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 567, right: 567, bottom: 567, left: 567, header: 360, footer: 360 } }, titlePage: true },
-              headers: {
-                default: new docx.Header({ children: [new docx.Paragraph({
-                  children: [new docx.TextRun({ children: [docx.PageNumber.CURRENT, "  |  PERANCANGAN DAN PENGURUSAN SK SUNGAI ULAR SESI 2027"], size: 18, color: "64748B" })],
-                  border: { bottom: { style: docx.BorderStyle.SINGLE, size: 4, color: "CBD5E1", space: 4 } },
-                  spacing: { after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST },
-                })] }),
-                first: new docx.Header({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
-              },
-              footers: {
-                default: new docx.Footer({ children: [new docx.Paragraph({
-                  tabStops: [{ type: docx.TabStopType.RIGHT, position: 10772 }],
-                  children: [
-                    new docx.TextRun({ text: "SK Sungai Ular  \u2022  Kod Sekolah: KBA5018", size: 18, color: "64748B" }),
-                    new docx.TextRun({ text: "\t", size: 18 }),
-                    new docx.TextRun({ children: ["Halaman ", docx.PageNumber.CURRENT], size: 18, color: "64748B" }),
-                  ],
-                  border: { top: { style: docx.BorderStyle.SINGLE, size: 4, color: "CBD5E1", space: 4 } },
-                  spacing: { before: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST },
-                })] }),
-                first: new docx.Footer({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
-              },
-              children: semuaBlok,
-            }],
-          });
-          const blob = await docx.Packer.toBlob(doc);
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = "Buku_Pengurusan_SK_Sungai_Ular_2027.docx";
-          document.body.appendChild(a); a.click(); a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 5000);
-          showToast("Fail DOCX dimuat turun — buka dalam Microsoft Word untuk mengedit (125 halaman, setiap satunya bermula pada muka baharu).");
-        } catch (e) {
-          console.error(e);
-          showToast("Gagal menjana DOCX: " + (e && e.message ? e.message : "ralat tidak diketahui"), "error");
-        } finally {
-          if (wasSingle) { singlePageMode = true; renderBook(); }
-          if (btn) btn.disabled = false;
-          window.__docxBusy = false;
-        }
-      }
-      document.getElementById("docxBtn").addEventListener("click", exportToDocx);
 
     // Export / Import / Reset JSON
     function exportJson() {
