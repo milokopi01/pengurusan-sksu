@@ -2,7 +2,7 @@
 <html lang="ms">
 <head>
   <meta charset="UTF-8">
-  <script>const SHEET_WEB_APP_URL_DEFAULT = "https://script.google.com/macros/s/AKfycbxkE5mSPgDyDIH3KGVQg5v9q_bLsa4doMWjR7xkYv69iEuBUFhJ1woZrCQJ5LWK5bscBA/exec";</script>
+  <script>const SHEET_WEB_APP_URL_DEFAULT = "";</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Buku Pengurusan Digital SK Sungai Ular 2027</title>
   <link rel="preconnect" href="https://gemini-static.likeky.com/gemini/fonts-googleapis">
@@ -11,6 +11,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/html-docx-js@0.3.1/dist/html-docx.js"></script>
   
   
   <style>
@@ -1021,6 +1022,9 @@
         </div>
         <button id="printPdfBtn" title="Simpan keseluruhan buku sebagai PDF melalui dialog cetakan (A4 Menegak, teks boleh diedit)" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 shadow">
           <i data-lucide="file-down" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Simpan PDF</span>
+        </button>
+        <button id="docxBtn" title="Simpan keseluruhan buku sebagai fail DOCX untuk diedit dalam Microsoft Word" class="px-3 py-1.5 rounded-lg bg-[#2b579a] hover:bg-[#1f4e79] text-white text-xs font-bold flex items-center gap-1.5 shadow">
+          <i data-lucide="file-text" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Simpan DOCX</span>
         </button>
         <button id="shareBtn" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1">
           <i data-lucide="share-2" class="w-3.5 h-3.5"></i><span class="hidden md:inline">Kongsi</span>
@@ -4222,6 +4226,86 @@ function doPost(e) {
         showToast("Maaf, dialog cetakan tidak dapat dibuka. Cuba lagi sebentar kemudian.");
       }
     });
+
+
+      // ===== Simpan DOCX (Microsoft Word) =====
+      // Tukar kesemua 125 helaian (kandungan semasa yang sudah diedit) jadi
+      // satu fail .docx yang boleh diedit dalam Word. Rupa design app (warna
+      // navy, kad 3D, susun atur flex) TIDAK dibawa masuk — Word terima teks,
+      // tajuk, jadual, senarai dan gambar sahaja. html-docx-js benam HTML
+      // sebagai altChunk (word/afchunk.mht); Word sendiri tukar jadi
+      // kandungan Word bila fail dibuka. Setiap helaian (kecuali kulit)
+      // bermula pada muka Word baharu melalui page-break-before.
+      function buildDocxHtml() {
+        const sheets = Array.from(document.querySelectorAll("#bookCanvas .a4-sheet"));
+        const parts = ['<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'];
+        let gambarLuarDibuang = 0;
+        sheets.forEach((sheet, idx) => {
+          const clone = sheet.cloneNode(true);
+          // Buang chrome app — bukan kandungan buku
+          clone.querySelectorAll(".page-meta-bar, .running-header, .running-footer, .pembahagi-latar, .banner-tag").forEach(el => el.remove());
+          // Tajuk jawatankuasa & tajuk kad jadi tajuk Word (navigasi Word)
+          clone.querySelectorAll(".jk-header").forEach(el => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
+          clone.querySelectorAll(".card-title").forEach(el => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
+          // Buang atribut edit sahaja
+          clone.querySelectorAll("[contenteditable]").forEach(el => el.removeAttribute("contenteditable"));
+          // Gambar pautan luar (bukan data URI) tidak boleh dibenam selamat —
+          // buang supaya eksport tidak gagal; gambar data URI dikekalkan
+          clone.querySelectorAll("img").forEach(img => {
+            const src = img.getAttribute("src") || "";
+            if (!src.startsWith("data:")) { img.remove(); gambarLuarDibuang++; }
+          });
+          // Setiap helaian bermula pada muka Word baharu (kecuali kulit).
+          // PENTING: guna setAttribute, BUKAN style.pageBreakBefore — Chromium
+          // normalisasikan tugasan CSSOM jadi "break-before: page", dan Word
+          // tidak semestinya hormati sifat moden itu; "page-break-before:
+          // always" sebagai atribut kekal literal dan disahkan kekal dalam
+          // afchunk.mht. Gaya sedia ada (jika ada) dikekalkan.
+          if (idx > 0) {
+            const sedia = (clone.getAttribute("style") || "").trim();
+            clone.setAttribute("style", sedia ? sedia.replace(/;\s*$/, "") + "; page-break-before: always" : "page-break-before: always");
+          }
+          parts.push(clone.outerHTML);
+        });
+        parts.push("</body></html>");
+        return { html: parts.join("\n"), gambarLuarDibuang };
+      }
+      async function exportToDocx() {
+        if (typeof htmlDocx === "undefined") {
+          showToast("Jana DOCX perlukan sambungan internet — pustaka penukar belum dimuat. Cuba lagi bila dalam talian.", "error");
+          return;
+        }
+        if (window.__docxBusy) return;
+        window.__docxBusy = true;
+        const btn = document.getElementById("docxBtn");
+        if (btn) btn.disabled = true;
+        showToast("Menjana fail DOCX — teks, jadual dan gambar sedang disusun untuk Word…");
+        let wasSingle = false;
+        try {
+          wasSingle = singlePageMode;
+          if (wasSingle) { singlePageMode = false; renderBook(); }
+          await new Promise(r => setTimeout(r, 80)); // biar toast sempat dipapar
+          const built = buildDocxHtml();
+          const blob = htmlDocx.asBlob(built.html, { orientation: "portrait", margins: { top: 720, right: 720, bottom: 720, left: 720, header: 360, footer: 360, gutter: 0 } });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "Buku_Pengurusan_SK_Sungai_Ular_2027.docx";
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          let msg = "Fail DOCX dimuat turun — buka dalam Microsoft Word untuk mengedit (125 halaman, setiap satunya bermula pada muka baharu).";
+          if (built.gambarLuarDibuang > 0) msg += " " + built.gambarLuarDibuang + " gambar pautan luar tidak dimasukkan.";
+          showToast(msg);
+        } catch (e) {
+          console.error(e);
+          showToast("Gagal menjana DOCX: " + (e && e.message ? e.message : "ralat tidak diketahui"), "error");
+        } finally {
+          if (wasSingle) { singlePageMode = true; renderBook(); }
+          if (btn) btn.disabled = false;
+          window.__docxBusy = false;
+        }
+      }
+      document.getElementById("docxBtn").addEventListener("click", exportToDocx);
 
     // Export / Import / Reset JSON
     function exportJson() {
