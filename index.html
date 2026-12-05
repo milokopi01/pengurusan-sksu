@@ -2,7 +2,7 @@
 <html lang="ms">
 <head>
   <meta charset="UTF-8">
-  <script>const SHEET_WEB_APP_URL_DEFAULT = "https://script.google.com/macros/s/AKfycbxkE5mSPgDyDIH3KGVQg5v9q_bLsa4doMWjR7xkYv69iEuBUFhJ1woZrCQJ5LWK5bscBA/exec";</script>
+  <script>const SHEET_WEB_APP_URL_DEFAULT = "";</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Buku Pengurusan Digital SK Sungai Ular 2027</title>
   <link rel="preconnect" href="https://gemini-static.likeky.com/gemini/fonts-googleapis">
@@ -4283,11 +4283,13 @@ function doPost(e) {
         if (o.heading) p.heading = o.heading;
         if (o.alignment) p.alignment = o.alignment;
         if (o.bullet !== undefined && o.bullet !== null) p.bullet = { level: o.bullet };
+        if (o.shading) p.shading = { type: docx.ShadingType.CLEAR, fill: o.shading };
         if (ctx && ctx.belahMenunggu) { p.pageBreakBefore = true; ctx.belahMenunggu = false; }
         return new docx.Paragraph(p);
       }
       function docxFmtTajuk(tag, el) {
         if (el.classList && el.classList.contains("cover-title")) return { size: 52, bold: true, color: "0F2A5C" };
+        if (tag === "H1" && el.closest && el.closest(".pembahagi")) return { size: 48, bold: true, color: "FFFFFF" };
         if (tag === "H1") return { size: 48, bold: true, color: "0F2A5C" };
         if (tag === "H2") return { size: 28, bold: true, color: "0F2A5C" };
         return { size: 23, bold: true, color: "0F2A5C" };
@@ -4298,6 +4300,14 @@ function doPost(e) {
         else if (tag === "H3") opt.heading = docx.HeadingLevel.HEADING_2;
         else opt.heading = docx.HeadingLevel.HEADING_1;
         if (ctx.tengahSemua || (el.classList && el.classList.contains("cover-title"))) opt.alignment = docx.AlignmentType.CENTER;
+        const pem = el.closest ? el.closest(".pembahagi") : null;
+        if (pem && tag === "H1") {
+          const tema = { "pembahagi-pentadbiran": "0F2A5C", "pembahagi-kurikulum": "1D4ED8", "pembahagi-hem": "0F766E", "pembahagi-kokurikulum": "7F1D1D" };
+          let warna = "0F2A5C";
+          Array.from(pem.classList).forEach((c) => { if (tema[c]) warna = tema[c]; });
+          opt.shading = warna;
+          opt.alignment = docx.AlignmentType.CENTER;
+        }
         return opt;
       }
       async function docxBlokImej(el, ctx, keluar) {
@@ -4331,7 +4341,7 @@ function doPost(e) {
           return { tr: tr, sels: sels, kepala: !!tr.closest("thead") || (sels.length > 0 && sels.every((c) => c.tagName === "TH")) };
         });
         if (!lajur) return new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] });
-        const JUMLAH = 9360, lebarSel = Math.floor(JUMLAH / lajur);
+        const JUMLAH = 10772, lebarSel = Math.floor(JUMLAH / lajur);
         const grid = {};
         const rows = [];
         infoBaris.forEach((info, ri) => {
@@ -4395,6 +4405,43 @@ function doPost(e) {
         const tag = el.tagName;
         if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") return;
         if (el.classList && el.classList.contains("cover-rule")) return;
+        if (el.classList) {
+          if (el.classList.contains("ucapan-wrap")) { await docxJadualUcapan(el, ctx, keluar); return; }
+          if (el.classList.contains("profil-kpi")) { const tb = await docxJadualKad(el, 4, ctx, { latar: "EFF6FF" }); if (tb) keluar.push(tb); return; }
+          if (el.classList.contains("piagam-grid")) { const tb = await docxJadualKad(el, 2, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
+          if (el.classList.contains("etika-grid")) { const tb = await docxJadualKad(el, 3, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
+          if (el.classList.contains("matlamat-grid")) { const tb = await docxJadualKad(el, 2, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
+          if (el.classList.contains("falsafah-pilar")) { const tb = await docxJadualKad(el, 4, ctx, { latar: "FEF3C7" }); if (tb) keluar.push(tb); return; }
+          if (el.classList.contains("asas-dua")) { const tb = await docxJadualKad(el, 2, ctx, { latar: "F8FAFC" }); if (tb) keluar.push(tb); return; }
+          if (el.classList.contains("analisis-card")) { await docxJadualAnalisis(el, ctx, keluar); return; }
+          if (el.classList.contains("asas-bar") || el.classList.contains("analisis-track") || el.classList.contains("pembahagi-garis")) return;
+          if (el.classList.contains("asas-kepala")) {
+            const label = el.querySelector("span") ? docxBersihTeks(el.querySelector("span").textContent).trim() : "";
+            const nilai = el.querySelector("b") ? docxBersihTeks(el.querySelector("b").textContent).trim() : "";
+            keluar.push(docxPerenggan([new docx.TextRun({ text: label + (nilai ? "  " + nilai : ""), size: 20, bold: true, color: "0F2A5C" })], {}, ctx));
+            return;
+          }
+          if (el.classList.contains("profil-nama")) {
+            keluar.push(docxPerenggan([new docx.TextRun({ text: docxBersihTeks(el.textContent).trim(), size: 28, bold: true, color: "0F2A5C" })], { alignment: docx.AlignmentType.CENTER }, ctx));
+            return;
+          }
+          if (el.classList.contains("profil-sub") || el.classList.contains("profil-kaki")) {
+            keluar.push(docxPerenggan([new docx.TextRun({ text: docxBersihTeks(el.textContent).trim(), size: 18, color: "475569" })], { alignment: docx.AlignmentType.CENTER }, ctx));
+            return;
+          }
+          if (el.classList.contains("asas-baris") || el.classList.contains("analisis-baris")) {
+            const label = el.querySelector("span") ? docxBersihTeks(el.querySelector("span").textContent).trim() : "";
+            const nilai = el.querySelector("b") ? docxBersihTeks(el.querySelector("b").textContent).trim() : "";
+            keluar.push(docxPerenggan([new docx.TextRun({ text: label + ": " + nilai, size: 20 })], {}, ctx));
+            return;
+          }
+          if (el.classList.contains("asas-jumlah") || el.classList.contains("analisis-jumlah")) {
+            const label = el.querySelector("span") ? docxBersihTeks(el.querySelector("span").textContent).trim() : "";
+            const nilai = el.querySelector("b") ? docxBersihTeks(el.querySelector("b").textContent).trim() : "";
+            keluar.push(docxPerenggan([new docx.TextRun({ text: label + ": " + nilai, size: 20, bold: true })], {}, ctx));
+            return;
+          }
+        }
         if (tag === "IMG") { await docxBlokImej(el, ctx, keluar); return; }
         if (tag === "TABLE") { keluar.push(docxJadualDariElem(el, ctx)); return; }
         if (tag === "UL" || tag === "OL") { await docxBlokSenarai(el, ctx, keluar); return; }
@@ -4426,6 +4473,91 @@ function doPost(e) {
           return;
         }
         for (const anak of Array.from(el.childNodes)) await docxBlokDariElem(anak, ctx, keluar);
+      }
+      async function docxIsiKad(anak, ctx) {
+        if (anak.classList && anak.classList.contains("pk")) {
+          const nombor = anak.querySelector("b") ? docxBersihTeks(anak.querySelector("b").textContent).trim() : "";
+          const label = anak.querySelector("span") ? docxBersihTeks(anak.querySelector("span").textContent).trim() : "";
+          const keluar = [];
+          if (nombor) keluar.push(docxPerenggan([new docx.TextRun({ text: nombor, size: 32, bold: true, color: "0F2A5C" })], { alignment: docx.AlignmentType.CENTER }, ctx));
+          if (label) keluar.push(docxPerenggan([new docx.TextRun({ text: label, size: 20 })], { alignment: docx.AlignmentType.CENTER }, ctx));
+          return keluar.length ? keluar : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
+        }
+        if (anak.classList && (anak.classList.contains("piagam-item") || anak.classList.contains("etika-item") || anak.classList.contains("matlamat-item"))) {
+          const no = anak.querySelector(".no");
+          const teksNo = no ? docxBersihTeks(no.textContent).trim() : "";
+          const klon = anak.cloneNode(true);
+          const noKlon = klon.querySelector(".no");
+          if (noKlon) noKlon.remove();
+          const teks = docxBersihTeks(klon.textContent).trim();
+          const runs = [];
+          if (teksNo) runs.push(new docx.TextRun({ text: teksNo + "  ", size: 20, bold: true, color: "0F2A5C" }));
+          if (teks) runs.push(new docx.TextRun({ text: teks, size: 20 }));
+          return [docxPerenggan(runs, {}, ctx)];
+        }
+        if (anak.tagName === "SPAN") {
+          const teks = docxBersihTeks(anak.textContent).trim();
+          return [docxPerenggan([new docx.TextRun({ text: teks, size: 20, bold: true, color: "0F2A5C" })], { alignment: docx.AlignmentType.CENTER }, ctx)];
+        }
+        const keluar = [];
+        for (const c of Array.from(anak.childNodes)) await docxBlokDariElem(c, ctx, keluar);
+        return keluar.length ? keluar : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
+      }
+      async function docxJadualKad(bekas, kol, ctx, opt) {
+        const o = opt || {};
+        const anak = Array.from(bekas.children).filter((c) => c.nodeType === 1 && docxBersihTeks(c.textContent).trim());
+        if (!anak.length) return null;
+        const JUMLAH = 10772;
+        const rows = [];
+        for (let r = 0; r < anak.length; r += kol) {
+          const kumpulan = anak.slice(r, r + kol);
+          const cells = [];
+          for (let c = 0; c < kol; c++) {
+            const a = kumpulan[c];
+            const isi = a ? await docxIsiKad(a, ctx) : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
+            const optSel = { children: isi, width: { size: Math.floor(JUMLAH / kol), type: docx.WidthType.DXA } };
+            if (o.latar) optSel.shading = { type: docx.ShadingType.CLEAR, fill: o.latar };
+            cells.push(new docx.TableCell(optSel));
+          }
+          rows.push(new docx.TableRow({ children: cells }));
+        }
+        const sempadan = { style: docx.BorderStyle.SINGLE, size: 4, color: "B0BEC5" };
+        return new docx.Table({ width: { size: 100, type: docx.WidthType.PERCENTAGE }, borders: { top: sempadan, left: sempadan, bottom: sempadan, right: sempadan, insideHorizontal: sempadan, insideVertical: sempadan }, rows: rows });
+      }
+      async function docxJadualUcapan(el, ctx, keluar) {
+        const anak = Array.from(el.children).filter((c) => c.nodeType === 1);
+        if (anak.length < 2) { for (const a of anak) await docxBlokDariElem(a, ctx, keluar); return; }
+        const foto = [], teks = [];
+        for (const c of Array.from(anak[0].childNodes)) await docxBlokDariElem(c, ctx, foto);
+        for (let i = 1; i < anak.length; i++) for (const c of Array.from(anak[i].childNodes)) await docxBlokDariElem(c, ctx, teks);
+        const tiada = { style: docx.BorderStyle.NONE, size: 0, color: "FFFFFF" };
+        keluar.push(new docx.Table({ width: { size: 100, type: docx.WidthType.PERCENTAGE },
+          borders: { top: tiada, left: tiada, bottom: tiada, right: tiada, insideHorizontal: tiada, insideVertical: tiada },
+          rows: [new docx.TableRow({ children: [
+            new docx.TableCell({ width: { size: 3223, type: docx.WidthType.DXA }, children: foto.length ? foto : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
+            new docx.TableCell({ width: { size: 7549, type: docx.WidthType.DXA }, children: teks.length ? teks : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
+          ] })],
+        }));
+      }
+      async function docxJadualAnalisis(el, ctx, keluar) {
+        for (const c of Array.from(el.children)) {
+          if (c.nodeType === 1 && !c.classList.contains("analisis-baris") && !c.classList.contains("analisis-jumlah")) await docxBlokDariElem(c, ctx, keluar);
+        }
+        const sempadan = { style: docx.BorderStyle.SINGLE, size: 4, color: "B0BEC5" };
+        const selKepala = (teks) => new docx.TableCell({ shading: { type: docx.ShadingType.CLEAR, fill: "0F2A5C" }, children: [new docx.Paragraph({ children: [new docx.TextRun({ text: teks, size: 18, bold: true, color: "FFFFFF" })], spacing: { after: 0, line: 240, lineRule: docx.LineRuleType.AT_LEAST } })] });
+        const selIsi = (teks, tebal) => new docx.TableCell({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: teks, size: 18, bold: !!tebal })], spacing: { after: 0, line: 240, lineRule: docx.LineRuleType.AT_LEAST } })] });
+        const rows = [new docx.TableRow({ tableHeader: true, children: [selKepala("Perkara"), selKepala("Bilangan")] })];
+        Array.from(el.querySelectorAll(":scope > .analisis-baris")).forEach((b) => {
+          const label = b.querySelector("span") ? docxBersihTeks(b.querySelector("span").textContent).trim() : "";
+          const nilai = b.querySelector("b") ? docxBersihTeks(b.querySelector("b").textContent).trim() : "";
+          rows.push(new docx.TableRow({ children: [selIsi(label, false), selIsi(nilai, false)] }));
+        });
+        const jumlahEl = el.querySelector(":scope > .analisis-jumlah");
+        if (jumlahEl) {
+          const nilai = jumlahEl.querySelector("b") ? docxBersihTeks(jumlahEl.querySelector("b").textContent).trim() : "";
+          rows.push(new docx.TableRow({ children: [selIsi("Jumlah", true), selIsi(nilai, true)] }));
+        }
+        keluar.push(new docx.Table({ width: { size: 100, type: docx.WidthType.PERCENTAGE }, borders: { top: sempadan, left: sempadan, bottom: sempadan, right: sempadan, insideHorizontal: sempadan, insideVertical: sempadan }, columnWidths: [8056, 2716], rows: rows }));
       }
       async function exportToDocx() {
         if (typeof docx === "undefined") {
@@ -4470,7 +4602,28 @@ function doPost(e) {
               },
             },
             sections: [{
-              properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+              properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 567, right: 567, bottom: 567, left: 567, header: 360, footer: 360 } }, titlePage: true },
+              headers: {
+                default: new docx.Header({ children: [new docx.Paragraph({
+                  children: [new docx.TextRun({ children: [docx.PageNumber.CURRENT, "  |  PERANCANGAN DAN PENGURUSAN SK SUNGAI ULAR SESI 2027"], size: 18, color: "64748B" })],
+                  border: { bottom: { style: docx.BorderStyle.SINGLE, size: 4, color: "CBD5E1", space: 4 } },
+                  spacing: { after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST },
+                })] }),
+                first: new docx.Header({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
+              },
+              footers: {
+                default: new docx.Footer({ children: [new docx.Paragraph({
+                  tabStops: [{ type: docx.TabStopType.RIGHT, position: 10772 }],
+                  children: [
+                    new docx.TextRun({ text: "SK Sungai Ular  \u2022  Kod Sekolah: KBA5018", size: 18, color: "64748B" }),
+                    new docx.TextRun({ text: "\t", size: 18 }),
+                    new docx.TextRun({ children: ["Halaman ", docx.PageNumber.CURRENT], size: 18, color: "64748B" }),
+                  ],
+                  border: { top: { style: docx.BorderStyle.SINGLE, size: 4, color: "CBD5E1", space: 4 } },
+                  spacing: { before: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST },
+                })] }),
+                first: new docx.Footer({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })] }),
+              },
               children: semuaBlok,
             }],
           });
