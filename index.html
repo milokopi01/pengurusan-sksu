@@ -2,7 +2,7 @@
 <html lang="ms">
 <head>
   <meta charset="UTF-8">
-  <script>const SHEET_WEB_APP_URL_DEFAULT = "https://script.google.com/macros/s/AKfycbxkE5mSPgDyDIH3KGVQg5v9q_bLsa4doMWjR7xkYv69iEuBUFhJ1woZrCQJ5LWK5bscBA/exec";</script>
+  <script>const SHEET_WEB_APP_URL_DEFAULT = "";</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Buku Pengurusan Digital SK Sungai Ular 2027</title>
   <link rel="preconnect" href="https://gemini-static.likeky.com/gemini/fonts-googleapis">
@@ -11,7 +11,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/html-docx-js@0.3.1/dist/html-docx.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/docx@9/build/index.umd.js"></script>
   
   
   <style>
@@ -1023,7 +1023,7 @@
         <button id="printPdfBtn" title="Simpan keseluruhan buku sebagai PDF melalui dialog cetakan (A4 Menegak, teks boleh diedit)" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 shadow">
           <i data-lucide="file-down" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Simpan PDF</span>
         </button>
-        <button id="docxBtn" title="Simpan keseluruhan buku sebagai fail DOCX untuk diedit dalam Microsoft Word" class="px-3 py-1.5 rounded-lg bg-[#2b579a] hover:bg-[#1f4e79] text-white text-xs font-bold flex items-center gap-1.5 shadow">
+        <button id="docxBtn" title="Simpan keseluruhan buku sebagai fail DOCX (format Word sebenar) untuk diedit dalam Microsoft Word" class="px-3 py-1.5 rounded-lg bg-[#2b579a] hover:bg-[#1f4e79] text-white text-xs font-bold flex items-center gap-1.5 shadow">
           <i data-lucide="file-text" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Simpan DOCX</span>
         </button>
         <button id="shareBtn" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1">
@@ -4228,50 +4228,207 @@ function doPost(e) {
     });
 
 
-      // ===== Simpan DOCX (Microsoft Word) =====
-      // Tukar kesemua 125 helaian (kandungan semasa yang sudah diedit) jadi
-      // satu fail .docx yang boleh diedit dalam Word. Rupa design app (warna
-      // navy, kad 3D, susun atur flex) TIDAK dibawa masuk — Word terima teks,
-      // tajuk, jadual, senarai dan gambar sahaja. html-docx-js benam HTML
-      // sebagai altChunk (word/afchunk.mht); Word sendiri tukar jadi
-      // kandungan Word bila fail dibuka. Setiap helaian (kecuali kulit)
-      // bermula pada muka Word baharu melalui page-break-before.
-      function buildDocxHtml() {
-        const sheets = Array.from(document.querySelectorAll("#bookCanvas .a4-sheet"));
-        const parts = ['<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'];
-        let gambarLuarDibuang = 0;
-        sheets.forEach((sheet, idx) => {
-          const clone = sheet.cloneNode(true);
-          // Buang chrome app — bukan kandungan buku
-          clone.querySelectorAll(".page-meta-bar, .running-header, .running-footer, .pembahagi-latar, .banner-tag").forEach(el => el.remove());
-          // Tajuk jawatankuasa & tajuk kad jadi tajuk Word (navigasi Word)
-          clone.querySelectorAll(".jk-header").forEach(el => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
-          clone.querySelectorAll(".card-title").forEach(el => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
-          // Buang atribut edit sahaja
-          clone.querySelectorAll("[contenteditable]").forEach(el => el.removeAttribute("contenteditable"));
-          // Gambar pautan luar (bukan data URI) tidak boleh dibenam selamat —
-          // buang supaya eksport tidak gagal; gambar data URI dikekalkan
-          clone.querySelectorAll("img").forEach(img => {
-            const src = img.getAttribute("src") || "";
-            if (!src.startsWith("data:")) { img.remove(); gambarLuarDibuang++; }
-          });
-          // Setiap helaian bermula pada muka Word baharu (kecuali kulit).
-          // PENTING: guna setAttribute, BUKAN style.pageBreakBefore — Chromium
-          // normalisasikan tugasan CSSOM jadi "break-before: page", dan Word
-          // tidak semestinya hormati sifat moden itu; "page-break-before:
-          // always" sebagai atribut kekal literal dan disahkan kekal dalam
-          // afchunk.mht. Gaya sedia ada (jika ada) dikekalkan.
-          if (idx > 0) {
-            const sedia = (clone.getAttribute("style") || "").trim();
-            clone.setAttribute("style", sedia ? sedia.replace(/;\s*$/, "") + "; page-break-before: always" : "page-break-before: always");
-          }
-          parts.push(clone.outerHTML);
+      // ===== Simpan DOCX — format Word sebenar (WordML natif) =====
+      // Bina dokumen Word tulen dengan pustaka "docx": perenggan, tajuk,
+      // jadual (lebar nyata, colspan/rowspan, kepala berulang), senarai,
+      // gambar dan belah muka Word. Setiap helaian buku bermula pada muka
+      // Word baharu. Rupa design app (warna navy, kad 3D, susun flex) TIDAK
+      // dibawa masuk — Word terima teks, tajuk, jadual, senarai dan gambar
+      // sahaja. Gaya muat-telefon (transform: scale) dan semua gaya inline
+      // dibuang semasa penukaran — ia tiada tempat dalam Word.
+      function docxBersihTeks(s) {
+        return (s || "").replace(/[\uE000-\uF8FF]/g, "").replace(/\s+/g, " ");
+      }
+      async function docxSaizImej(src) {
+        if (!window.__docxSaizImej) window.__docxSaizImej = {};
+        if (window.__docxSaizImej[src]) return window.__docxSaizImej[src];
+        const saiz = await new Promise((res) => {
+          const im = new Image();
+          im.onload = () => res({ w: im.naturalWidth || 100, h: im.naturalHeight || 100 });
+          im.onerror = () => res({ w: 100, h: 100 });
+          im.src = src;
         });
-        parts.push("</body></html>");
-        return { html: parts.join("\n"), gambarLuarDibuang };
+        window.__docxSaizImej[src] = saiz;
+        return saiz;
+      }
+      function docxJenisImej(src) {
+        const m = /^data:image\/(png|jpe?g|gif|bmp|svg)/i.exec(src || "");
+        if (!m) return "jpg";
+        const j = m[1].toLowerCase();
+        return j === "jpeg" ? "jpg" : j;
+      }
+      function docxRunsDariInline(node, fmt) {
+        const runs = [];
+        const jalan = (n, f) => {
+          if (n.nodeType === 3) {
+            const teks = docxBersihTeks(n.textContent);
+            if (teks.trim()) runs.push(new docx.TextRun(Object.assign({ text: teks }, f)));
+          } else if (n.nodeType === 1) {
+            const tag = n.tagName;
+            if (tag === "BR") { runs.push(new docx.TextRun({ text: "", break: 1 })); return; }
+            if (tag === "IMG") return;
+            const f2 = Object.assign({}, f);
+            if (tag === "STRONG" || tag === "B") f2.bold = true;
+            if (tag === "EM" || tag === "I") f2.italics = true;
+            if (tag === "U") f2.underline = {};
+            Array.from(n.childNodes).forEach((c) => jalan(c, f2));
+          }
+        };
+        jalan(node, fmt || {});
+        return runs;
+      }
+      function docxPerenggan(runs, opt, ctx) {
+        const o = opt || {};
+        const p = { children: runs && runs.length ? runs : [new docx.TextRun({ text: "" })], spacing: { after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } };
+        if (o.heading) p.heading = o.heading;
+        if (o.alignment) p.alignment = o.alignment;
+        if (o.bullet !== undefined && o.bullet !== null) p.bullet = { level: o.bullet };
+        if (ctx && ctx.belahMenunggu) { p.pageBreakBefore = true; ctx.belahMenunggu = false; }
+        return new docx.Paragraph(p);
+      }
+      function docxFmtTajuk(tag, el) {
+        if (el.classList && el.classList.contains("cover-title")) return { size: 52, bold: true, color: "0F2A5C" };
+        if (tag === "H1") return { size: 48, bold: true, color: "0F2A5C" };
+        if (tag === "H2") return { size: 28, bold: true, color: "0F2A5C" };
+        return { size: 23, bold: true, color: "0F2A5C" };
+      }
+      function docxOptTajuk(tag, el, ctx) {
+        const opt = {};
+        if (el.classList && el.classList.contains("cover-title")) opt.heading = docx.HeadingLevel.TITLE;
+        else if (tag === "H3") opt.heading = docx.HeadingLevel.HEADING_2;
+        else opt.heading = docx.HeadingLevel.HEADING_1;
+        if (ctx.tengahSemua || (el.classList && el.classList.contains("cover-title"))) opt.alignment = docx.AlignmentType.CENTER;
+        return opt;
+      }
+      async function docxBlokImej(el, ctx, keluar) {
+        const src = el.getAttribute("src") || "";
+        if (!src.startsWith("data:")) return;
+        const saiz = await docxSaizImej(src);
+        let w = saiz.w, h = saiz.h;
+        const skala = Math.min(1, 300 / w, 400 / h);
+        w = Math.max(1, Math.round(w * skala)); h = Math.max(1, Math.round(h * skala));
+        keluar.push(docxPerenggan(
+          [new docx.ImageRun({ data: src, type: docxJenisImej(src), transformation: { width: w, height: h } })],
+          { alignment: docx.AlignmentType.CENTER }, ctx));
+      }
+      function docxPerengganSel(sel, kepala) {
+        const out = [];
+        const bahagian = sel.innerHTML.split(/<br\s*\/?>/i);
+        bahagian.forEach((b) => {
+          const tmp = document.createElement("div"); tmp.innerHTML = b;
+          const runs = docxRunsDariInline(tmp, { size: 18, bold: kepala ? true : undefined, color: kepala ? "FFFFFF" : undefined });
+          out.push(new docx.Paragraph({ children: runs.length ? runs : [new docx.TextRun({ text: "" })], spacing: { after: 0, line: 240, lineRule: docx.LineRuleType.AT_LEAST } }));
+        });
+        return out.length ? out : [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })];
+      }
+      function docxJadualDariElem(tbl, ctx) {
+        const barisEl = Array.from(tbl.querySelectorAll("tr"));
+        let lajur = 0;
+        const infoBaris = barisEl.map((tr) => {
+          const sels = Array.from(tr.children).filter((c) => c.tagName === "TH" || c.tagName === "TD");
+          const n = sels.reduce((a, c) => a + (parseInt(c.getAttribute("colspan") || "1", 10) || 1), 0);
+          lajur = Math.max(lajur, n);
+          return { tr: tr, sels: sels, kepala: !!tr.closest("thead") || (sels.length > 0 && sels.every((c) => c.tagName === "TH")) };
+        });
+        if (!lajur) return new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] });
+        const JUMLAH = 9360, lebarSel = Math.floor(JUMLAH / lajur);
+        const grid = {};
+        const rows = [];
+        infoBaris.forEach((info, ri) => {
+          const cells = [];
+          let ci = 0;
+          info.sels.forEach((sel) => {
+            while (grid[ri + "," + ci]) ci++;
+            const cs = parseInt(sel.getAttribute("colspan") || "1", 10) || 1;
+            const rs = parseInt(sel.getAttribute("rowspan") || "1", 10) || 1;
+            const opt = { children: docxPerengganSel(sel, info.kepala), width: { size: lebarSel * cs, type: docx.WidthType.DXA } };
+            if (info.kepala) opt.shading = { type: docx.ShadingType.CLEAR, fill: "0F2A5C" };
+            if (rs > 1) opt.verticalMerge = "restart";
+            cells.push(new docx.TableCell(opt));
+            grid[ri + "," + ci] = "asal";
+            for (let rr = 0; rr < rs; rr++) for (let cc = 0; cc < cs; cc++) {
+              if (rr === 0 && cc === 0) continue;
+              grid[(ri + rr) + "," + (ci + cc)] = "gabung";
+            }
+            ci += cs;
+          });
+          const teratur = [];
+          let j = 0;
+          for (let c = 0; c < lajur; c++) {
+            const g = grid[ri + "," + c];
+            if (g === "gabung") teratur.push(new docx.TableCell({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })], width: { size: lebarSel, type: docx.WidthType.DXA }, verticalMerge: "continue" }));
+            else if (g === "asal") teratur.push(cells[j++]);
+            else teratur.push(new docx.TableCell({ children: [new docx.Paragraph({ children: [new docx.TextRun({ text: "" })] })], width: { size: lebarSel, type: docx.WidthType.DXA } }));
+          }
+          rows.push(new docx.TableRow({ tableHeader: info.kepala, children: teratur }));
+        });
+        const sempadan = { style: docx.BorderStyle.SINGLE, size: 4, color: "B0BEC5" };
+        return new docx.Table({
+          width: { size: 100, type: docx.WidthType.PERCENTAGE },
+          borders: { top: sempadan, left: sempadan, bottom: sempadan, right: sempadan, insideHorizontal: sempadan, insideVertical: sempadan },
+          rows: rows,
+        });
+      }
+      async function docxBlokSenarai(el, ctx, keluar) {
+        const bernombor = el.tagName === "OL";
+        const items = Array.from(el.children).filter((c) => c.tagName === "LI");
+        for (let i = 0; i < items.length; i++) {
+          const li = items[i];
+          const klon = li.cloneNode(true);
+          klon.querySelectorAll("ul, ol").forEach((s) => s.remove());
+          const runs = docxRunsDariInline(klon, { size: 20 });
+          if (bernombor) runs.unshift(new docx.TextRun({ text: (i + 1) + ".  ", size: 20, bold: true }));
+          keluar.push(docxPerenggan(runs, bernombor ? {} : { bullet: ctx.dalam || 0 }, ctx));
+          const bersarang = Array.from(li.children).filter((c) => c.tagName === "UL" || c.tagName === "OL");
+          for (const s of bersarang) await docxBlokSenarai(s, Object.assign({}, ctx, { dalam: (ctx.dalam || 0) + 1 }), keluar);
+        }
+      }
+      async function docxBlokDariElem(el, ctx, keluar) {
+        if (el.nodeType === 3) {
+          const teks = docxBersihTeks(el.textContent);
+          if (teks.trim()) keluar.push(docxPerenggan(
+            [new docx.TextRun({ text: teks, size: 20 })],
+            ctx.tengahSemua ? { alignment: docx.AlignmentType.CENTER } : {}, ctx));
+          return;
+        }
+        if (el.nodeType !== 1) return;
+        const tag = el.tagName;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") return;
+        if (el.classList && el.classList.contains("cover-rule")) return;
+        if (tag === "IMG") { await docxBlokImej(el, ctx, keluar); return; }
+        if (tag === "TABLE") { keluar.push(docxJadualDariElem(el, ctx)); return; }
+        if (tag === "UL" || tag === "OL") { await docxBlokSenarai(el, ctx, keluar); return; }
+        if (tag === "H1" || tag === "H2" || tag === "H3") {
+          keluar.push(docxPerenggan(docxRunsDariInline(el, docxFmtTajuk(tag, el)), docxOptTajuk(tag, el, ctx), ctx));
+          return;
+        }
+        if (tag === "P") {
+          keluar.push(docxPerenggan(docxRunsDariInline(el, { size: 20 }),
+            ctx.tengahSemua ? { alignment: docx.AlignmentType.CENTER } : {}, ctx));
+          return;
+        }
+        if (el.classList && el.classList.contains("pembahagi-kata")) {
+          const kata = Array.from(el.children).map((c) => docxBersihTeks(c.textContent).trim()).filter(Boolean).join("  •  ");
+          if (kata) keluar.push(docxPerenggan(
+            [new docx.TextRun({ text: kata, size: 20, bold: true })],
+            { alignment: docx.AlignmentType.CENTER }, ctx));
+          return;
+        }
+        if (el.classList && el.classList.contains("cover-fact")) {
+          const spanEl = el.querySelector("span");
+          const kuatEl = el.querySelector("strong");
+          const label = spanEl ? docxBersihTeks(spanEl.textContent).trim() : "";
+          const nilai = kuatEl ? docxBersihTeks(kuatEl.textContent).trim() : docxBersihTeks(el.textContent).trim();
+          const teks = label ? label + ": " + nilai : nilai;
+          if (teks) keluar.push(docxPerenggan(
+            [new docx.TextRun({ text: teks, size: 20 })],
+            { alignment: docx.AlignmentType.CENTER }, ctx));
+          return;
+        }
+        for (const anak of Array.from(el.childNodes)) await docxBlokDariElem(anak, ctx, keluar);
       }
       async function exportToDocx() {
-        if (typeof htmlDocx === "undefined") {
+        if (typeof docx === "undefined") {
           showToast("Jana DOCX perlukan sambungan internet — pustaka penukar belum dimuat. Cuba lagi bila dalam talian.", "error");
           return;
         }
@@ -4279,23 +4436,52 @@ function doPost(e) {
         window.__docxBusy = true;
         const btn = document.getElementById("docxBtn");
         if (btn) btn.disabled = true;
-        showToast("Menjana fail DOCX — teks, jadual dan gambar sedang disusun untuk Word…");
+        showToast("Menjana fail DOCX (format Word sebenar) — teks, jadual dan gambar sedang disusun…");
         let wasSingle = false;
         try {
           wasSingle = singlePageMode;
           if (wasSingle) { singlePageMode = false; renderBook(); }
-          await new Promise(r => setTimeout(r, 80)); // biar toast sempat dipapar
-          const built = buildDocxHtml();
-          const blob = htmlDocx.asBlob(built.html, { orientation: "portrait", margins: { top: 720, right: 720, bottom: 720, left: 720, header: 360, footer: 360, gutter: 0 } });
+          await new Promise((r) => setTimeout(r, 80));
+          const semuaBlok = [];
+          const helaian = Array.from(document.querySelectorAll("#bookCanvas .a4-sheet"));
+          for (let i = 0; i < helaian.length; i++) {
+            const klon = helaian[i].cloneNode(true);
+            klon.querySelectorAll(".page-meta-bar, .running-header, .running-footer, .pembahagi-latar, .banner-tag").forEach((el) => el.remove());
+            klon.querySelectorAll(".jk-header").forEach((el) => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
+            klon.querySelectorAll(".card-title").forEach((el) => { const h = document.createElement("h3"); h.innerHTML = el.innerHTML; el.replaceWith(h); });
+            klon.querySelectorAll("[contenteditable]").forEach((el) => el.removeAttribute("contenteditable"));
+            // Buang semua gaya inline (termasuk transform: scale muat-telefon) — tiada tempat dalam Word
+            klon.querySelectorAll("[style]").forEach((el) => el.removeAttribute("style"));
+            klon.removeAttribute("style");
+            const tengahSemua = klon.classList.contains("cover-sheet") || !!klon.querySelector(".pembahagi");
+            const ctx = { dalam: 0, tengahSemua: tengahSemua, belahMenunggu: i > 0 };
+            const blok = [];
+            for (const anak of Array.from(klon.childNodes)) await docxBlokDariElem(anak, ctx, blok);
+            if (ctx.belahMenunggu) blok.unshift(new docx.Paragraph({ children: [new docx.TextRun({ text: "" })], pageBreakBefore: true }));
+            semuaBlok.push.apply(semuaBlok, blok);
+          }
+          const doc = new docx.Document({
+            styles: {
+              default: {
+                document: { run: { font: "Calibri", size: 20 }, paragraph: { spacing: { after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
+                heading1: { run: { font: "Calibri", size: 28, bold: true, color: "0F2A5C" }, paragraph: { spacing: { before: 120, after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
+                heading2: { run: { font: "Calibri", size: 23, bold: true, color: "0F2A5C" }, paragraph: { spacing: { before: 100, after: 40, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
+                title: { run: { font: "Calibri", size: 52, bold: true, color: "0F2A5C" }, paragraph: { alignment: docx.AlignmentType.CENTER, spacing: { before: 120, after: 60, line: 240, lineRule: docx.LineRuleType.AT_LEAST } } },
+              },
+            },
+            sections: [{
+              properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+              children: semuaBlok,
+            }],
+          });
+          const blob = await docx.Packer.toBlob(doc);
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
           a.download = "Buku_Pengurusan_SK_Sungai_Ular_2027.docx";
           document.body.appendChild(a); a.click(); a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 5000);
-          let msg = "Fail DOCX dimuat turun — buka dalam Microsoft Word untuk mengedit (125 halaman, setiap satunya bermula pada muka baharu).";
-          if (built.gambarLuarDibuang > 0) msg += " " + built.gambarLuarDibuang + " gambar pautan luar tidak dimasukkan.";
-          showToast(msg);
+          showToast("Fail DOCX dimuat turun — buka dalam Microsoft Word untuk mengedit (125 halaman, setiap satunya bermula pada muka baharu).");
         } catch (e) {
           console.error(e);
           showToast("Gagal menjana DOCX: " + (e && e.message ? e.message : "ralat tidak diketahui"), "error");
