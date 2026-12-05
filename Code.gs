@@ -1,11 +1,14 @@
 /*************************************************
- * Buku Pengurusan Digital SK Sungai Ular 2026
- * Backend Google Sheet + Google Drive — Code.gs (Versi 1)
- *
+ * Buku Pengurusan Digital SK Sungai Ular 2027 — Code.gs (Versi 1)
+ * ID Sheet & folder Drive — TUKAR DI SINI SAHAJA (baris 5–6 di bawah)
+ *************************************************/
+var SPREADSHEET_ID = '1_0eZQbLu_7BKcw6rq151ZyF9NdbSD3DywlrJVcqXpa4';
+var DRIVE_FOLDER_ID = '1-owOf-XnoO0MCnQaAilX16iHg01cNgM9';
+// Semua fungsi di bawah membaca dari dua baris di atas sahaja. Tiada ID lain dalam fail ini.
+/*************************************************
  * APA YANG ADA DALAM VERSI 1 (logik yang sama seperti Versi 4):
  * 1. Folder Google Drive tetap untuk gambar: pemalar
- *    DRIVE_FOLDER_ID di bawah MESTI diisi dengan ID folder
- *    Drive baharu untuk SK Sungai Ular (folder berasingan, khusus untuk sekolah ini). Semua gambar BAHARU yang dimuat naik dalam
+ *    Folder Drive di baris 5–6 ialah folder gambar untuk sekolah ini. Semua gambar BAHARU yang dimuat naik dalam
  *    app (foto staf Direktori Bergambar, logo dan gambar dalam
  *    halaman) disimpan sebagai FAIL dalam folder itu — app
  *    hanya menyimpan URL fail dalam kandungan buku, BUKAN
@@ -21,16 +24,12 @@
  *    dibuka dan melaporkan nama foldernya.
  *
  * Juga dikekalkan daripada versi terdahulu: Sheet dibuka terus dengan
- * SpreadsheetApp.openById(SPREADSHEET_ID) — BUKAN
- * getActiveSpreadsheet() yang boleh memulangkan null dalam
- * Web App; format teks '@' ditetapkan pada julat data JSON
- * sebelum menulis; simpanan dikunci dengan LockService.
+ * ID di baris 5–6 (tiada sumber Sheet kedua); format teks '@' ditetapkan
+ * pada julat data JSON sebelum menulis; simpanan dikunci dengan LockService.
  *
  * Cara guna:
- * 1. Buka Google Sheet anda dan salin ID Sheet dari URL pelayar:
- *    docs.google.com/spreadsheets/d/<ID_SHEET>/edit
- *    Tampal ID itu pada pemboleh ubah SPREADSHEET_ID di bawah.
- *    (DRIVE_FOLDER_ID untuk folder gambar MESTI diisi dahulu.)
+ * 1. ID Sheet dan ID folder Drive SUDAH diisi di baris 5–6 di atas —
+ *    satu-satunya tempat ID berada dalam fail ini. Jangan tampal ID di tempat lain.
  * 2. Klik Extensions > Apps Script dari dalam Sheet itu.
  *    Padam semua kod lama, tampal keseluruhan kod ini, Simpan (Ctrl+S).
  * 3. PENTING untuk Versi 1: jalankan fungsi ujiDrive SEKALI dari
@@ -59,24 +58,14 @@
  * Gambar TIDAK disimpan dalam Sheet — gambar disimpan dalam folder Drive.
  *************************************************/
 
-// ===== TAMPAL ID GOOGLE SHEET ANDA DI SINI (dari URL Sheet: /d/<ID>/edit) =====
-var SPREADSHEET_ID = 'TAMPAL_ID_SHEET_DI_SINI';
-
-// ===== FOLDER GOOGLE DRIVE UNTUK SEMUA GAMBAR BUKU (sudah diisi) =====
-var DRIVE_FOLDER_ID = 'TAMPAL_ID_FOLDER_DI_SINI';
+// ID berada di baris 5–6 di atas — jangan tampal ID di sini.
 
 var SHEET_NAME = 'DATA_BUKU';
 var CHUNK_SIZE = 40000;
 
 function getSpreadsheet_() {
-  if (SPREADSHEET_ID && SPREADSHEET_ID !== 'TAMPAL_ID_SHEET_DI_SINI') {
-    return SpreadsheetApp.openById(SPREADSHEET_ID);
-  }
-  // Sandaran: projek yang terikat pada Sheet (dibuka dari Extensions > Apps Script)
-  var ss = null;
-  try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (err) {}
-  if (ss) return ss;
-  throw new Error('SPREADSHEET_ID belum diisi dalam Code.gs. Salin ID dari URL Google Sheet anda (docs.google.com/spreadsheets/d/<ID>/edit) dan tampal pada pemboleh ubah SPREADSHEET_ID di baris pertama Code.gs, kemudian deploy New version.');
+  if (!SPREADSHEET_ID) throw new Error('ID Sheet belum diisi dalam Code.gs.');
+  return SpreadsheetApp.openById(SPREADSHEET_ID);
 }
 
 function getSheet_() {
@@ -87,9 +76,7 @@ function getSheet_() {
 }
 
 function getDriveFolder_() {
-  if (!DRIVE_FOLDER_ID || DRIVE_FOLDER_ID === 'TAMPAL_ID_FOLDER_DI_SINI') {
-    throw new Error('DRIVE_FOLDER_ID belum diisi dalam Code.gs. Tampal ID folder Google Drive pada pemboleh ubah DRIVE_FOLDER_ID, kemudian deploy New version.');
-  }
+  if (!DRIVE_FOLDER_ID) throw new Error('ID folder Drive belum diisi dalam Code.gs.');
   return DriveApp.getFolderById(DRIVE_FOLDER_ID);
 }
 
@@ -176,7 +163,7 @@ function doGet(e) {
   try {
     var action = (e && e.parameter && e.parameter.action) || 'load';
     if (action === 'ping') {
-      // Ping Versi 4 membuka pangkalan data DAN menyemak folder Drive —
+      // Ping Versi 1 membuka pangkalan data DAN menyemak folder Drive —
       // "Uji Sambungan" dalam app mengesahkan kedua-duanya sekali.
       var ss = getSpreadsheet_();
       var sh = getSheet_();
